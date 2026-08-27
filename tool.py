@@ -167,6 +167,10 @@ class Tool(ABC):
     def confirm(self) -> bool:
         return False
 
+    def subtools(self, **kwargs) -> list["Tool"]:
+        """子工具列表。普通工具返回空列表；CompositeTool 子类按调用参数动态生成。"""
+        return []
+
     def to_openai_format(self) -> dict:
         return {
             "type": "function",
@@ -176,6 +180,36 @@ class Tool(ABC):
                 "parameters": self.parameters,
             },
         }
+
+
+class CompositeTool(Tool):
+    """复合工具：对外对 LLM 是一个工具，执行时由 Engine 展开为子工具序列。
+
+    展开时每个子工具照常发 TOOL_CALL / TOOL_RESULT 事件（供前端展示进度），
+    最终用 combine() 合并子工具结果作为复合工具的返回（喂回 LLM）。
+
+    约定：子工具通过共享状态（而非参数）交流中间结果，execute 无需参数。
+    """
+
+    @abstractmethod
+    def subtools(self, **kwargs) -> list["Tool"]:
+        """子工具列表，按调用参数（如 path_mode）动态生成。"""
+
+    @property
+    def step_delay(self) -> float:
+        """子步骤之间延迟（秒），0=不延迟。用于给前端留刷新窗口。"""
+        return 0.0
+
+    def combine(self, results: list[str]) -> str:
+        """合并子工具返回文本，作为复合工具最终结果。默认按空行拼接。"""
+        return "\n\n".join(r for r in results if r)
+
+    async def execute(self, **kwargs) -> str:
+        """非 Engine 路径（如程序化直跑）下的执行：依次执行子工具并合并结果。"""
+        results = []
+        for st in self.subtools(**kwargs):
+            results.append(await st.execute())
+        return self.combine(results)
 
 
 # ── 内置工具工厂 ──

@@ -8,7 +8,7 @@ agent_core — LLM 调用抽象
 import asyncio
 import json
 from abc import ABC, abstractmethod
-from typing import Any, Optional
+from typing import Any, AsyncGenerator, Optional
 
 import httpx
 
@@ -27,6 +27,20 @@ class LLMProvider(ABC):
     ) -> ChatResult:
         """调用 LLM，返回响应"""
         ...
+
+    async def chat_stream(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+    ) -> AsyncGenerator[tuple[str, Any], None]:
+        """流式输出。默认实现：调用 chat() 后一次性产出 ("done", ChatResult)。
+
+        子类可覆盖为真流式，逐段产出：
+        ("delta", str)       — 文本增量
+        ("done", ChatResult) — 完整结果
+        """
+        result = await self.chat(messages, tools)
+        yield ("done", result)
 
 
 class OpenAILLM(LLMProvider):
@@ -127,3 +141,106 @@ class OpenAILLM(LLMProvider):
             tool_calls=tool_calls,
             usage={"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
         )
+
+    async def chat_stream(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+    ) -> AsyncGenerator[tuple[str, Any], None]:
+        """流式调用，逐段产出：
+        ("delta", str)       — 文本增量
+        ("done", ChatResult) — 完整结果（含组装好的 tool_calls + usage）
+        """
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if tools:
+            body["tools"] = tools
+
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        client_kwargs: dict[str, Any] = {"timeout": self.timeout}
+        if self.proxy:
+            client_kwargs["proxies"] = self.proxy
+
+        content_parts: list[str] = []
+        tool_call_parts: dict[int, dict[str, str]] = {}
+        usage: dict[str, int] = {}
+
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            async with client.stream(
+                "POST",
+                f"{self.base_url}/chat/completions",
+                json=body,
+                headers=headers,
+            ) as resp:
+                if resp.status_code >= 400:
+                    body_text = (await resp.aread()).decode("utf-8", "replace")[:500]
+                    raise RuntimeError(
+                        f"LLM API 错误 ({resp.status_code}): {body_text}"
+                    )
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        data = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = data.get("choices") or []
+                    if not choices:
+                        if data.get("usage"):
+                            usage = data["usage"]
+                        continue
+                    choice = choices[0]
+                    delta = choice.get("delta", {}) or {}
+
+                    if delta.get("content"):
+                        content_parts.append(delta["content"])
+                        yield ("delta", delta["content"])
+
+                    for tc in delta.get("tool_calls", []) or []:
+                        idx = tc.get("index", 0)
+                        part = tool_call_parts.setdefault(
+                            idx, {"id": "", "name": "", "arguments": ""}
+                        )
+                        if tc.get("id"):
+                            part["id"] = tc["id"]
+                        fn = tc.get("function", {}) or {}
+                        if fn.get("name"):
+                            part["name"] = fn["name"]
+                        if fn.get("arguments"):
+                            part["arguments"] += fn["arguments"]
+
+                    if data.get("usage"):
+                        usage = data["usage"]
+
+        tool_calls = None
+        if tool_call_parts:
+            tool_calls = []
+            for idx in sorted(tool_call_parts):
+                part = tool_call_parts[idx]
+                try:
+                    args = json.loads(part["arguments"]) if part["arguments"] else {}
+                except json.JSONDecodeError:
+                    args = {}
+                tool_calls.append(
+                    ToolCall(id=part["id"], name=part["name"], arguments=args)
+                )
+
+        result = ChatResult(
+            content="".join(content_parts),
+            tool_calls=tool_calls,
+            usage={
+                "prompt_tokens": usage.get("prompt_tokens", 0),
+                "completion_tokens": usage.get("completion_tokens", 0),
+            } if usage else None,
+        )
+        yield ("done", result)

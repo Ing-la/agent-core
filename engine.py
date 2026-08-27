@@ -27,7 +27,7 @@ from typing import Any, AsyncGenerator
 from .schema import Event, EventType
 from .llm import LLMProvider
 from .rule import Rule
-from .tool import Tool
+from .tool import Tool, CompositeTool
 from .skill.provider import SkillProvider
 from .memory.engine import MemoryEngine
 
@@ -173,13 +173,13 @@ class Engine:
             yield Event(EventType.ERROR, f"工具 {tc_info['name']} 已不存在")
             return
 
-        yield Event(EventType.TOOL_CALL, {"name": tool.name, "params": tc_info["arguments"]})
+        yield Event(EventType.TOOL_CALL, {"name": tool.name, "params": tc_info["arguments"], "call_id": tc_info["id"]})
         try:
             result = await tool.execute(**deepcopy(tc_info["arguments"]))
         except Exception as e:
             result = f"执行出错：{e}"
 
-        yield Event(EventType.TOOL_RESULT, {"name": tool.name, "data": result})
+        yield Event(EventType.TOOL_RESULT, {"name": tool.name, "data": result, "call_id": tc_info["id"]})
 
         messages.append({
             "role": "tool",
@@ -219,7 +219,12 @@ class Engine:
                 yield Event(EventType.ERROR, "对话上下文超过模型最大长度限制，请重新开始。")
                 return
 
-            response = await self.llm.chat(messages, tool_defs)
+            response = None
+            async for kind, payload in self.llm.chat_stream(messages, tool_defs):
+                if kind == "delta":
+                    yield Event(EventType.THINKING, payload)
+                elif kind == "done":
+                    response = payload
 
             if response.usage:
                 yield Event(EventType.LLM_USAGE, response.usage)
@@ -244,16 +249,18 @@ class Engine:
 
             # ── 有工具调用 ──
             if response.tool_calls:
-                if response.content.strip():
-                    yield Event(EventType.THINKING, response.content.strip())
-
                 # 检查是否有 confirm 工具（必须串行，不能并行）
                 has_confirm = any(
                     getattr(self._find_tool(tc.name), "confirm", False)
                     for tc in response.tool_calls
                 )
+                # 检查是否有复合工具（有复合工具整批串行，避免混合并行复杂度）
+                has_composite = any(
+                    isinstance(self._find_tool(tc.name), CompositeTool)
+                    for tc in response.tool_calls
+                )
 
-                if has_confirm:
+                if has_confirm or has_composite:
                     sub_gen = self._exec_tools_sequential(
                         messages, history_start, step, response.tool_calls,
                     )
@@ -289,12 +296,12 @@ class Engine:
         step: int,
         tool_calls: list,
     ) -> AsyncGenerator[Event, None]:
-        """串行执行工具（confirm 工具路径）"""
+        """串行执行工具（confirm 工具 / 复合工具路径）"""
         for tc in tool_calls:
             tool = self._find_tool(tc.name)
             if not tool:
-                yield Event(EventType.TOOL_CALL, {"name": tc.name, "params": tc.arguments})
-                yield Event(EventType.TOOL_RESULT, {"name": tc.name, "data": "错误：未知工具"})
+                yield Event(EventType.TOOL_CALL, {"name": tc.name, "params": tc.arguments, "call_id": tc.id})
+                yield Event(EventType.TOOL_RESULT, {"name": tc.name, "data": "错误：未知工具", "call_id": tc.id})
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.id,
@@ -303,7 +310,7 @@ class Engine:
                 })
                 continue
 
-            yield Event(EventType.TOOL_CALL, {"name": tool.name, "params": tc.arguments})
+            yield Event(EventType.TOOL_CALL, {"name": tool.name, "params": tc.arguments, "call_id": tc.id})
 
             # 需要用户确认 → 暂停
             if getattr(tool, "confirm", False):
@@ -322,13 +329,29 @@ class Engine:
                 yield Event(EventType.NEED_CONFIRM, state)
                 return
 
-            # 执行工具
-            try:
-                result = await tool.execute(**tc.arguments)
-            except Exception as e:
-                result = f"执行出错：{e}"
+            # 执行工具（复合工具：展开为子工具序列，逐个发 TOOL_CALL/TOOL_RESULT）
+            subtool_list = tool.subtools(**tc.arguments)
+            if subtool_list:
+                results = []
+                for i, sub in enumerate(subtool_list):
+                    sub_call_id = f"{tc.id}-{i}"
+                    yield Event(EventType.TOOL_CALL, {"name": sub.name, "params": {}, "call_id": sub_call_id})
+                    try:
+                        r = await sub.execute()
+                    except Exception as e:
+                        r = f"执行出错：{e}"
+                    yield Event(EventType.TOOL_RESULT, {"name": sub.name, "data": r, "call_id": sub_call_id})
+                    results.append(r)
+                    if getattr(tool, "step_delay", 0.0) > 0:
+                        await asyncio.sleep(tool.step_delay)
+                result = tool.combine(results)
+            else:
+                try:
+                    result = await tool.execute(**tc.arguments)
+                except Exception as e:
+                    result = f"执行出错：{e}"
 
-            yield Event(EventType.TOOL_RESULT, {"name": tool.name, "data": result})
+            yield Event(EventType.TOOL_RESULT, {"name": tool.name, "data": result, "call_id": tc.id})
 
             messages.append({
                 "role": "tool",
@@ -359,11 +382,11 @@ class Engine:
         for tc in tool_calls:
             tool = self._find_tool(tc.name)
             if tool:
-                yield Event(EventType.TOOL_CALL, {"name": tool.name, "params": tc.arguments})
+                yield Event(EventType.TOOL_CALL, {"name": tool.name, "params": tc.arguments, "call_id": tc.id})
                 validated.append((tool, tc))
             else:
-                yield Event(EventType.TOOL_CALL, {"name": tc.name, "params": tc.arguments})
-                yield Event(EventType.TOOL_RESULT, {"name": tc.name, "data": "错误：未知工具"})
+                yield Event(EventType.TOOL_CALL, {"name": tc.name, "params": tc.arguments, "call_id": tc.id})
+                yield Event(EventType.TOOL_RESULT, {"name": tc.name, "data": "错误：未知工具", "call_id": tc.id})
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.id,
@@ -391,7 +414,7 @@ class Engine:
 
         for tc, result in results:
             tool = self._find_tool(tc.name)
-            yield Event(EventType.TOOL_RESULT, {"name": tool.name, "data": result})
+            yield Event(EventType.TOOL_RESULT, {"name": tool.name, "data": result, "call_id": tc.id})
 
             messages.append({
                 "role": "tool",

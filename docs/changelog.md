@@ -1,5 +1,11 @@
 # 变更记录
 
+### v0.6.0 (2026-08-27)
+
+- **CompositeTool 新增** — 复合工具：对 LLM 是单个工具，Engine 执行时展开为子工具序列，逐个子工具发 TOOL_CALL/TOOL_RESULT 事件，`combine()` 合并结果喂回 LLM
+- **工具事件 `call_id`** — 所有 TOOL_CALL/TOOL_RESULT 事件新增 `call_id` 字段，用于前端关联并行工具调用与其结果
+- **流式 LLM** — `LLMProvider` 新增 `chat_stream()`（默认回退到 `chat()`），`OpenAILLM` 实现真流式，Engine 将增量发为 `thinking` 事件
+
 ### v0.5.0 (2026-07-17)
 
 - **Skill 目录重构** — `skill.py` 和 `skill_provider.py` 从根目录移入 `skill/` 子目录，与 `memory/` 对称
