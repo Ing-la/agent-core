@@ -53,6 +53,7 @@ class OpenAILLM(LLMProvider):
         api_key: str = "",
         model: str = "",
         timeout: int = 120,
+        headers: Optional[dict[str, str]] = None,
     ):
         if config:
             cfg = config
@@ -62,6 +63,7 @@ class OpenAILLM(LLMProvider):
                 api_key=api_key,
                 model=model,
                 timeout=timeout,
+                headers=dict(headers or {}),
             )
         self.base_url = cfg.base_url.rstrip("/")
         self.api_key = cfg.api_key
@@ -69,6 +71,15 @@ class OpenAILLM(LLMProvider):
         self.timeout = cfg.timeout
         self.max_retries = cfg.max_retries
         self.proxy = cfg.proxy
+        self.extra_headers = dict(cfg.headers)
+
+    def _build_headers(self) -> dict[str, str]:
+        """默认请求头 + 配置中的额外请求头（额外头优先）。"""
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers.update(self.extra_headers)
+        return headers
 
     async def chat(
         self,
@@ -80,9 +91,7 @@ class OpenAILLM(LLMProvider):
         if tools:
             body["tools"] = tools
 
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = self._build_headers()
 
         client_kwargs: dict[str, Any] = {"timeout": self.timeout}
         if self.proxy:
@@ -160,9 +169,7 @@ class OpenAILLM(LLMProvider):
         if tools:
             body["tools"] = tools
 
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = self._build_headers()
 
         client_kwargs: dict[str, Any] = {"timeout": self.timeout}
         if self.proxy:

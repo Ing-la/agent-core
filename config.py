@@ -18,6 +18,8 @@ class LLMConfig:
     timeout: int = 120
     max_retries: int = 0
     proxy: Optional[str] = None
+    # 额外的 HTTP 请求头，用于网关自定义认证等场景；同名时覆盖默认头。
+    headers: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict) -> "LLMConfig":
@@ -28,4 +30,5 @@ class LLMConfig:
             timeout=d.get("timeout", 120),
             max_retries=d.get("max_retries", 0),
             proxy=d.get("proxy"),
+            headers=dict(d.get("headers") or {}),
         )

@@ -10,6 +10,7 @@
 | `timeout` | int | 120 | 请求超时秒数 |
 | `max_retries` | int | 0 | 失败重试次数 |
 | `proxy` | str or None | None | HTTP 代理地址 |
+| `headers` | dict[str, str] | {} | 额外 HTTP 请求头；同名时覆盖默认头（如网关自定义认证） |
 
 方法：`classmethod from_dict(d: dict) -> LLMConfig`
 
@@ -30,6 +31,7 @@
 | `api_key` | str | "" | 向后兼容 |
 | `model` | str | "" | 向后兼容 |
 | `timeout` | int | 120 | 向后兼容 |
+| `headers` | dict[str, str] or None | None | 向后兼容；额外 HTTP 请求头 |
 
 ---
 

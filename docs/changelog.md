@@ -1,5 +1,9 @@
 # 变更记录
 
+### 未发布
+
+- **自定义请求头** — `LLMConfig` 新增 `headers`，`OpenAILLM` 发请求时合并到默认头之后；同名覆盖，默认空，兼容原有配置
+
 ### v0.6.0 (2026-08-27)
 
 - **CompositeTool 新增** — 复合工具：对 LLM 是单个工具，Engine 执行时展开为子工具序列，逐个子工具发 TOOL_CALL/TOOL_RESULT 事件，`combine()` 合并结果喂回 LLM

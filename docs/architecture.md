@@ -89,7 +89,7 @@ Skill 是一个纯文本 dataclass，包含 `name`、`description`、`content`�
 
 ### `config.py` — LLM 配置
 
-`LLMConfig` dataclass，集中管理 base_url / api_key / model / timeout / max_retries / proxy。提供 `from_dict()` 工厂方法。
+`LLMConfig` dataclass，集中管理 base_url / api_key / model / timeout / max_retries / proxy / headers。提供 `from_dict()` 工厂方法。
 
 ### `memory/provider.py` — 记忆存储抽象
 
