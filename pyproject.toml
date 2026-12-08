@@ -3,8 +3,8 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agent-core"
-version = "0.6.1"
+name = "agent-core-kernel"
+version = "0.6.2"
 description = "轻量级 AI Agent 内核引擎 — 零非必要依赖，可嵌入任何 Python 项目"
 readme = "README.md"
 license = {text = "MIT"}

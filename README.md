@@ -41,9 +41,13 @@ async for event in engine.run("现在几点了？"):
 ## Install
 
 ```bash
+pip install agent-core-kernel
+# 或从 GitHub 安装
 pip install git+https://github.com/Ing-la/agent-core.git
-# 或直接复制 src/agent_core/ 目录到项目中
+# 也可以直接复制 src/agent_core/ 目录到项目中
 ```
+
+> PyPI 分发名为 `agent-core-kernel`，导入名仍是 `agent_core`。
 
 ## Documentation
 

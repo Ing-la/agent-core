@@ -1,5 +1,10 @@
 # 变更记录
 
+### v0.6.2 (2026-12-08)
+
+- **PyPI 分发名调整** — 因与 PyPI 现有项目 `agentcore` 名称冲突，正式分发名改为 `agent-core-kernel`；导入名 `agent_core` 保持不变
+- **发布到 PyPI** — `pip install agent-core-kernel`
+
 ### v0.6.1 (2026-12-08)
 
 - **自定义请求头** — `LLMConfig` 新增 `headers`，`OpenAILLM` 发请求时合并到默认头之后；同名覆盖，默认空，兼容原有配置
