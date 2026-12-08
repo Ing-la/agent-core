@@ -1,3 +1,5 @@
+__version__ = "0.6.1"
+
 from .engine import Engine
 from .llm import LLMProvider, OpenAILLM
 from .rule import Rule

@@ -20,6 +20,8 @@
 
 抽象方法：`async chat(messages, tools=None) -> ChatResult`
 
+可选覆盖：`async chat_stream(messages, tools=None)` — 异步生成器，逐段产出 `("delta", str)`（文本增量）和最后的 `("done", ChatResult)`（完整结果）。默认实现调用 `chat()` 后一次性产出 `("done", ChatResult)`。
+
 ---
 
 ## agent_core.OpenAILLM
@@ -32,6 +34,8 @@
 | `model` | str | "" | 向后兼容 |
 | `timeout` | int | 120 | 向后兼容 |
 | `headers` | dict[str, str] or None | None | 向后兼容；额外 HTTP 请求头 |
+
+覆盖 `chat_stream()`，通过 SSE 实现真流式，自动组装增量 `content` 与分片的 `tool_calls`。
 
 ---
 
@@ -55,7 +59,21 @@
 | `confirm` | property bool | 是否需确认 |
 | `terminal` | property bool | 是否终结 |
 | `execute(**kwargs)` | async method | 执行工具 |
+| `subtools(**kwargs)` | method list[Tool] | 子工具列表；普通工具返回空列表 |
 | `to_openai_format()` | method dict | 转 OpenAI 格式 |
+
+---
+
+## agent_core.CompositeTool
+
+继承 `Tool`。对 LLM 是单个工具，Engine 执行时展开为子工具序列，并逐个发出 `TOOL_CALL` / `TOOL_RESULT`。
+
+| 成员 | 类型 | 说明 |
+|------|------|------|
+| `subtools(**kwargs)` | abstract method | 按调用参数返回子工具列表 |
+| `step_delay` | property float | 子步骤之间的延迟秒数，默认 0 |
+| `combine(results)` | method str | 合并子工具结果，默认按空行拼接 |
+| `execute(**kwargs)` | async method | 非 Engine 路径下依次执行子工具并合并 |
 
 ---
 
@@ -122,6 +140,8 @@
 | `run(message, history, extra_context, user_id, conversation_id)` | 启动 ReAct 循环，返回 `AsyncGenerator[Event]` |
 | `resume(saved_state)` | 从 confirm 暂停处恢复，返回 `AsyncGenerator[Event]` |
 
+Engine 内部通过 `LLMProvider.chat_stream()` 获取响应，文本增量以 `thinking` 事件发出。
+
 ---
 
 ## agent_core 数据类
@@ -132,3 +152,5 @@
 | `Event` | `type: EventType`, `content: Any` | 引擎事件 |
 | `ChatResult` | `content: str`, `tool_calls: list[ToolCall] or None`, `usage: dict or None` | LLM 响应 |
 | `ToolCall` | `id: str`, `name: str`, `arguments: dict` | 工具调用请求 |
+
+`TOOL_CALL` / `TOOL_RESULT` 事件的 content 为 `{name, params|data, call_id}`；复合工具子步骤的 `call_id` 形如 `{主id}-{序号}`。

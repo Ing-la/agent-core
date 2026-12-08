@@ -13,6 +13,8 @@ agent-core 遵循几条核心原则：
 
 ## 文件职责
 
+以下路径均相对包根 `src/agent_core/`。
+
 ### `engine.py` — ReAct 循环调度器
 
 Engine 是系统的核心。它接收 Rule（身份）、tools（工具列表）、LLM（大脑），驱动"思考→行动→观察"循环。
@@ -27,7 +29,7 @@ Engine 是系统的核心。它接收 Rule（身份）、tools（工具列表）
 - `resume()`: 从 confirm 暂停处恢复执行
 - `_react_loop()`: 共享的循环逻辑（run 和 resume 共用）
 - `_exec_tools_parallel()`: 独立工具通过 `asyncio.gather` 并发执行
-- `_exec_tools_sequential()`: confirm 工具串行执行（需要用户确认）
+- `_exec_tools_sequential()`: confirm 工具或复合工具串行执行（复合工具会展开为子工具序列）
 
 设计决策：
 - **无状态**：Engine 不持有对话历史，每轮 `run()` 是独立的一次循环
@@ -38,8 +40,8 @@ Engine 是系统的核心。它接收 Rule（身份）、tools（工具列表）
 
 定义 `LLMProvider` 抽象接口和 OpenAI 兼容协议的默认实现。
 
-- `LLMProvider`：只有 1 个方法 `chat(messages, tools) -> ChatResult`
-- `OpenAILLM`：支持重试 + 指数退避、HTTP 代理、OpenAI 兼容 API（vLLM / Ollama 等）
+- `LLMProvider`：核心只有 1 个抽象方法 `chat(messages, tools) -> ChatResult`；可选覆盖 `chat_stream()` 实现流式
+- `OpenAILLM`：支持重试 + 指数退避、HTTP 代理、自定义请求头、OpenAI 兼容 API（vLLM / Ollama 等）；`chat_stream()` 用 SSE 实现真流式
 
 设计决策：
 - 抽象只定义 1 个方法，降低自定义 Provider 的成本
@@ -56,6 +58,7 @@ Engine 是系统的核心。它接收 Rule（身份）、tools（工具列表）
 - `ToolRegistry` 是模块级全局 dict，`@tool` 装饰器自动注册
 - `inject` 参数支持依赖注入，注入的参数不出现在 LLM 的 JSON Schema 中
 - `confirm` / `terminal` 是工具级标记，Engine 根据标记决定执行策略
+- `CompositeTool` 对 LLM 是一个工具，Engine 执行时展开为子工具序列并逐个发事件
 - `to_openai_format()` 自动生成 OpenAI 兼容的工具定义
 
 ### `rule.py` — Agent 身份定义
@@ -82,7 +85,7 @@ Skill 是一个纯文本 dataclass，包含 `name`、`description`、`content`�
 
 零外部依赖的纯 Python dataclass + enum：
 
-- `EventType`：9 种事件类型（thinking / tool_call / tool_result / need_confirm / llm_usage / result / history_trace / done / error）
+- `EventType`：9 种事件类型（thinking / tool_call / tool_result / need_confirm / llm_usage / result / history_trace / done / error）；tool_call / tool_result 的 content 带 `call_id`
 - `Event`：`type + content` 的通用事件结构
 - `ChatResult`：LLM 响应的统一封装（content + tool_calls + usage）
 - `ToolCall`：工具调用请求（id + name + arguments）
@@ -179,6 +182,8 @@ after_react()  → 存短期消息(msg:) → 检查 token 阈值 → 压缩 + �
 └──────────────────────────────────────────────────────────┘
 ```
 
+> 实际调用走 `LLMProvider.chat_stream()`，文本增量以 `thinking` 事件实时输出；未实现流式的 Provider 会回退为一次性产出。
+
 ---
 
 ## Engine 与 MemoryEngine 的主从关系
@@ -214,23 +219,23 @@ Engine.run():
 ## 模块依赖关系
 
 ```
-engine.py
-  ├── llm.py        (LLMProvider / OpenAILLM)
-  ├── rule.py       (Rule)
-  ├── tool.py       (Tool / ToolRegistry)
-  ├── schema.py     (Event / EventType / ChatResult / ToolCall)
-  ├── skill/            (Skill / SkillProvider)
-  │   ├── skill.py
-  │   └── provider.py
-  ├── .memory/
-  │   ├── provider.py    (MemoryProvider)
-  │   └── engine.py      (MemoryEngine)
-  └── config.py     (LLMConfig)
-
-contrib/
-  ├── json_memory.py     → memory/provider.py
-  ├── json_skill.py      → skill/provider.py, skill/skill.py
-  └── mcp_bridge.py      → tool.py (Tool), mcp (可选依赖)
+src/agent_core/
+  ├── engine.py
+  │   ├── llm.py        (LLMProvider / OpenAILLM)
+  │   ├── rule.py       (Rule)
+  │   ├── tool.py       (Tool / CompositeTool / ToolRegistry)
+  │   ├── schema.py     (Event / EventType / ChatResult / ToolCall)
+  │   ├── skill/        (Skill / SkillProvider)
+  │   │   ├── skill.py
+  │   │   └── provider.py
+  │   ├── memory/       (MemoryProvider / MemoryEngine)
+  │   │   ├── provider.py
+  │   │   └── engine.py
+  │   └── config.py     (LLMConfig)
+  └── contrib/
+      ├── json_memory.py     → memory/provider.py
+      ├── json_skill.py      → skill/provider.py, skill/skill.py
+      └── mcp_bridge.py      → tool.py (Tool), mcp (可选依赖)
 ```
 
 所有模块只依赖 `schema.py`（数据类型）和 `config.py`（配置），没有循环依赖。

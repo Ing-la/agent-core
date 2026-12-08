@@ -1,8 +1,12 @@
 # 变更记录
 
-### 未发布
+### v0.6.1 (2026-12-08)
 
 - **自定义请求头** — `LLMConfig` 新增 `headers`，`OpenAILLM` 发请求时合并到默认头之后；同名覆盖，默认空，兼容原有配置
+- **打包修复** — 修正 `pyproject.toml` 中 `keywords` / `classifiers` 的配置位置，源码改为 `src/` 布局，`pip install git+...` 现在可正常安装
+- **memory 导出** — `agent_core.memory` 补齐 `MemoryProvider` / `MemoryEngine` 导出
+- **版本号** — 新增 `agent_core.__version__`
+- **文档更新** — README 与 docs 补充 CompositeTool、chat_stream、call_id 与 src 布局说明
 
 ### v0.6.0 (2026-08-27)
 

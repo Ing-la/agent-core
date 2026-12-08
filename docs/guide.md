@@ -47,6 +47,31 @@ instance = my_tool(db=some_session)   # 传入注入的依赖
 await instance.execute(param1="hello")  # LLM 调用时只传业务参数
 ```
 
+### CompositeTool
+
+复合工具：对 LLM 暴露为一个普通工具，Engine 执行时展开为一串子工具，逐步上报进度，最后把合并结果喂回 LLM。
+
+```python
+from agent_core import CompositeTool
+
+class DailyReport(CompositeTool):
+    name = "daily_report"
+    description = "采集数据 → 生成报表 → 发送，一步完成"
+    parameters = {"type": "object", "properties": {}, "required": []}
+
+    def subtools(self, **kwargs):
+        # 返回任意 Tool 实例列表；子工具通过共享状态交流中间结果
+        return [collect_data(), build_report(), send_report()]
+
+    def combine(self, results: list[str]) -> str:
+        return results[-1]  # 只把最终发送结果喂回 LLM
+```
+
+- `subtools(**kwargs)` 按调用参数动态生成子工具，子工具的 `execute()` 不接收参数
+- Engine 会为每个子工具发出 `TOOL_CALL` / `TOOL_RESULT`，`call_id` 为 `{主调用id}-{序号}`
+- `step_delay` 可设置子步骤间隔（秒），用于给前端留刷新窗口
+- 一批 tool_calls 中只要含复合工具，整批走串行路径
+
 ### Rule
 
 Rule 定义 Agent 的身份和行为规范，Engine 将其 `system_prompt` 注入为 system message。
@@ -114,6 +139,7 @@ cfg = LLMConfig(
     api_key="sk-xxx",
     model="Qwen2.5-14B-Instruct",
     timeout=120,
+    headers={"X-Gateway-Token": "xxx"},  # 可选：额外请求头，同名时覆盖默认头
 )
 
 # 从字典构造
@@ -121,6 +147,7 @@ cfg = LLMConfig.from_dict({
     "base_url": "http://192.168.1.100:8000/v1",
     "api_key": "sk-xxx",
     "model": "Qwen2.5-14B-Instruct",
+    "headers": {"X-Gateway-Token": "xxx"},
 })
 ```
 
@@ -136,7 +163,14 @@ llm = OpenAILLM(config=LLMConfig(base_url="...", api_key="...", model="..."))
 class AnthropicLLM(LLMProvider):
     async def chat(self, messages, tools=None):
         ...
+
+    # 可选：覆盖后支持真流式；不实现则默认回退到 chat()
+    # 逐段产出 ("delta", str) 和最后的 ("done", ChatResult)
+    async def chat_stream(self, messages, tools=None):
+        ...
 ```
+
+`LLMProvider.chat_stream()` 的默认实现会调用 `chat()` 后一次性产出 `("done", ChatResult)`。`OpenAILLM` 覆盖了它，用 SSE 实现真正的增量输出；Engine 会把每个 `delta` 转成 `thinking` 事件。
 
 ### contrib — 开箱即用的默认实现
 
@@ -155,7 +189,7 @@ Engine 驱动 ReAct 循环，是核心调度器。
 engine = Engine(llm=llm, rule=rule, tools=tools, max_steps=15)
 
 # 启动新对话
-async for event in engine.run("用户消息", history=None, extra_context="")：
+async for event in engine.run("用户消息", history=None, extra_context=""):
 
 # 恢复被 confirm 暂停的对话
 async for event in engine.resume(saved_state):
@@ -175,8 +209,8 @@ run(user_message):
      - user_message
   2. tool_defs = [t.to_openai_format() for t in tools]
   3. _react_loop:
-     - LLM.chat(messages, tool_defs)
-     - 有 tool_call → 执行 → 继续
+     - LLM.chat_stream(messages, tool_defs)，文本增量以 thinking 事件发出
+     - 有 tool_call → 执行（并行 / confirm 或复合工具串行）→ 继续
      - 无 tool_call → yield result + done
   4. Agent 可调用 load_skill("XXX") 注入领域知识
 ```
@@ -227,15 +261,17 @@ engine = Engine(llm=llm, rule=rule, tools=tools, memory_engine=memory_engine)
 
 | 事件类型 | EventType 枚举 | content 类型 | 产生时机 | 消费方 |
 |---------|---------------|-------------|---------|--------|
-| `thinking` | `EventType.THINKING` | str | LLM 返回了思考文本 | 前端展示思考过程 |
-| `tool_call` | `EventType.TOOL_CALL` | `{name, params}` | LLM 发起工具调用 | 前端显示"执行中"卡片 |
-| `tool_result` | `EventType.TOOL_RESULT` | `{name, data}` | 工具执行完毕 | 前端更新卡片状态 |
+| `thinking` | `EventType.THINKING` | str | LLM 流式返回的文本增量（Provider 未实现流式时为完整文本） | 前端实时拼接展示 |
+| `tool_call` | `EventType.TOOL_CALL` | `{name, params, call_id}` | LLM 发起工具调用 | 前端显示"执行中"卡片，用 `call_id` 关联结果 |
+| `tool_result` | `EventType.TOOL_RESULT` | `{name, data, call_id}` | 工具执行完毕 | 前端按 `call_id` 更新卡片状态 |
 | `need_confirm` | `EventType.NEED_CONFIRM` | dict（引擎状态） | 遇到 confirm=True 的工具 | 前端弹出确认/取消 |
 | `llm_usage` | `EventType.LLM_USAGE` | `{prompt_tokens, completion_tokens}` | 每次 LLM 调用后 | Engine 记录 token 用量 |
 | `result` | `EventType.RESULT` | str 或 dict | 最终回答 | 前端显示对话气泡 |
 | `history_trace` | `EventType.HISTORY_TRACE` | list[dict] | 每轮结束或 confirm 暂停时 | 前端替换本地历史 |
 | `done` | `EventType.DONE` | "" | 正常结束 | 前端关闭 SSE 流 |
 | `error` | `EventType.ERROR` | str | LLM 调用失败 / 工具不存在 / 超步 | 前端展示错误信息 |
+
+> 复合工具展开的子工具事件，`call_id` 为 `{主调用的call_id}-{序号}`，可用于区分同一批并行/串行调用。
 
 ---
 

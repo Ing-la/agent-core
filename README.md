@@ -13,6 +13,8 @@
 - **三层记忆** — 短期消息 / 压缩摘要 / 长期事实，跨对话持久化
 - **用户确认** — 关键操作前暂停，前端确认后恢复
 - **并行执行** — 独立工具通过 `asyncio.gather` 并发
+- **复合工具** — `CompositeTool` 对 LLM 是单个工具，执行时展开为子工具序列并逐步上报进度
+- **流式输出** — `chat_stream` 增量推送，Engine 以 `thinking` 事件实时输出
 - **LLM 无关** — 内置 OpenAI 兼容实现，实现 1 个接口即可对接任何 LLM
 - **MCP 支持** — 一行代码接入社区工具生态，MCP 外部工具自动转本地 Tool（可选 `pip install mcp`）
 - **可嵌入** — 零非必要依赖（仅 `httpx`），复制或 pip 皆可
@@ -40,7 +42,7 @@ async for event in engine.run("现在几点了？"):
 
 ```bash
 pip install git+https://github.com/Ing-la/agent-core.git
-# 或直接复制 agent_core/ 目录到项目中
+# 或直接复制 src/agent_core/ 目录到项目中
 ```
 
 ## Documentation
