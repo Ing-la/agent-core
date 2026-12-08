@@ -1,6 +1,11 @@
 <p align="center">
   <h1 align="center">agent-core</h1>
   <p align="center">轻量级 AI Agent 内核引擎<br>零非必要依赖，可嵌入任何 Python 项目</p>
+  <p align="center">
+    <a href="https://pypi.org/project/agent-core-kernel/"><img src="https://img.shields.io/pypi/v/agent-core-kernel.svg" alt="PyPI version"></a>
+    <a href="https://pypi.org/project/agent-core-kernel/"><img src="https://img.shields.io/pypi/pyversions/agent-core-kernel.svg" alt="Python versions"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/pypi/l/agent-core-kernel.svg" alt="License"></a>
+  </p>
 </p>
 
 ---
