@@ -1,5 +1,11 @@
 # 变更记录
 
+### v0.6.3 (2026-12-08)
+
+- **许可证元数据现代化** — 按 PEP 639 改用 SPDX 表达式 `license = "MIT"` 和 `license-files`，移除旧的 `License :: OSI Approved` classifier
+- **CI/CD** — 新增 GitHub Actions：push/PR 自动构建、`twine check`、冒烟测试；推送 tag 时通过 PyPI Trusted Publishing 自动发布
+- **冒烟测试** — 新增 `tests/smoke_test.py`，覆盖 tool_call → tool_result → result → done 主链路
+
 ### v0.6.2 (2026-12-08)
 
 - **PyPI 分发名调整** — 因与 PyPI 现有项目 `agentcore` 名称冲突，正式分发名改为 `agent-core-kernel`；导入名 `agent_core` 保持不变
